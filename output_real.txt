@@ -1,0 +1,155 @@
+Schedule validation: ALL CLEAR (no overlaps).
+
+Driver: 1 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 2 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 3 (Premium: True)
+Total Price: 415.61
+Rides:
+  130: 06:29
+  146: 09:09
+  122: 09:24
+  119: 09:31
+  147: 09:45
+  104: 10:09
+  121: 10:48
+  144: 11:53
+  134: 15:56
+  102: 16:26
+  132: 17:15
+  136: 17:54
+---
+Driver: 4 (Premium: True)
+Total Price: 5.58
+Rides:
+  126: 06:41
+---
+Driver: 5 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 6 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 7 (Premium: True)
+Total Price: 391.64
+Rides:
+  125: 07:10
+  142: 09:07
+  129: 09:57
+  141: 10:36
+  137: 11:15
+  116: 11:35
+  108: 11:48
+  106: 11:59
+  105: 12:21
+  103: 15:53
+---
+Driver: 8 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 9 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 10 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 11 (Premium: True)
+Total Price: 405.14
+Rides:
+  109: 07:39
+  112: 08:58
+  131: 10:58
+  148: 11:09
+  149: 11:44
+  117: 12:08
+  128: 12:44
+  143: 13:05
+  133: 13:45
+  101: 14:44
+  138: 15:08
+  110: 15:30
+  135: 15:50
+  140: 16:09
+---
+Driver: 12 (Premium: True)
+Total Price: 48.32
+Rides:
+  150: 07:48
+  118: 08:56
+---
+Driver: 13 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 14 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 15 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 16 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 17 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 18 (Premium: False)
+Total Price: 0.00
+Rides:
+---
+Driver: 19 (Premium: True)
+Total Price: 461.68
+Rides:
+  113: 08:35
+  145: 08:49
+  115: 09:03
+  111: 10:05
+  127: 10:38
+  123: 11:14
+  139: 11:45
+  114: 16:15
+  124: 16:24
+  107: 17:11
+  120: 17:47
+---
+Driver: 20 (Premium: False)
+Total Price: 0.00
+Rides:
+
+========================================
+Total price earned by PREMIUM drivers: $1727.97
+All rides successfully assigned.
+
+==================================================
+UTILIZATION STATISTICS
+==================================================
+Premium drivers: 6 active, 6 with rides
+Regular drivers: 14 active, 0 with rides
+Total rides:      50
+  Premium:        50 (100%)
+  Regular:        0 (0%)
+Total revenue:    $1727.97
+  Premium:        $1727.97 (100%)
+  Regular:        $0.00 (0%)
+
+Load distribution (premium drivers):
+  Driver 11: 14 rides, $405.14, avg_wait 23.9min
+  Driver  3: 12 rides, $415.61, avg_wait 45.5min
+  Driver 19: 11 rides, $461.68, avg_wait 36.2min
+  Driver  7: 10 rides, $391.64, avg_wait 40.3min
+  Driver 12:  2 rides, $ 48.32, avg_wait 44.2min
+  Driver  4:  1 rides, $  5.58, avg_wait 0.0min

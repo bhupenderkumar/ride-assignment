@@ -1,0 +1,22 @@
+[
+    {"driver_id": 1, "is_premium": false},
+    {"driver_id": 2, "is_premium": false},
+    {"driver_id": 3, "is_premium": true},
+    {"driver_id": 4, "is_premium": true},
+    {"driver_id": 5, "is_premium": false},
+    {"driver_id": 6, "is_premium": false},
+    {"driver_id": 7, "is_premium": true},
+    {"driver_id": 8, "is_premium": false},
+    {"driver_id": 9, "is_premium": false},
+    {"driver_id": 10, "is_premium": false},
+    {"driver_id": 11, "is_premium": true},
+    {"driver_id": 12, "is_premium": true},
+    {"driver_id": 13, "is_premium": false},
+    {"driver_id": 14, "is_premium": false},
+    {"driver_id": 15, "is_premium": false},
+    {"driver_id": 16, "is_premium": false},
+    {"driver_id": 17, "is_premium": false},
+    {"driver_id": 18, "is_premium": false},
+    {"driver_id": 19, "is_premium": true},
+    {"driver_id": 20, "is_premium": false}
+]
