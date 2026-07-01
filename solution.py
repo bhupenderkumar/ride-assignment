@@ -1,42 +1,44 @@
 """
-Ride Assignment Solution
-=========================
-Assigns a static set of rides to a static set of drivers such that:
-  - every ride is assigned to exactly one driver
-  - no driver has time-overlapping rides (accounting for travel time
-    between the dropoff of one ride and the pickup of the next)
-  - total price earned by PREMIUM drivers is maximized
-  - (secondary) no ride is left unassigned
-  - (secondary) waiting time between consecutive rides for a driver is minimized
+Ride assignment solver.
 
-Improvements over v1:
-  - Load-balanced driver selection (prevents one driver from being
-    over-allocated while others sit idle)
-  - Post-hoc schedule validation (verifies no overlaps)
-  - Detailed output statistics (utilization, avg wait, load distribution)
+Picks which driver gets which ride so that premium drivers handle as
+much fare value as possible, while respecting that drivers need time
+to travel between dropoffs and next pickups.
 """
 
 import json
 import math
 from datetime import datetime, timedelta
 
+# Speed assumption - 30 km/h feels about right for city driving.
+# This is a big simplification but works for the test data.
 AVG_SPEED_KMPH = 30.0
 TIME_FMT = "%H:%M"
 
 
+# ---------------------------------------------------------------
+# Geometry helpers - approximate distances using lat/lon
+# ---------------------------------------------------------------
+
 def haversine_km(p1, p2):
-    """Great-circle distance in km between two [lat, lon] pairs."""
+    """Distance in km between two (lat, lon) points."""
     R = 6371.0
     lat1, lon1 = math.radians(p1[0]), math.radians(p1[1])
     lat2, lon2 = math.radians(p2[0]), math.radians(p2[1])
-    dlat, dlon = lat2 - lat1, lon2 - lon1
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
     a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
     return 2 * R * math.asin(math.sqrt(a))
 
 
 def travel_minutes(dist_km):
+    """Convert km to minutes at assumed speed."""
     return (dist_km / AVG_SPEED_KMPH) * 60.0
 
+
+# ---------------------------------------------------------------
+# Data wrappers
+# ---------------------------------------------------------------
 
 class Ride:
     def __init__(self, raw):
@@ -45,7 +47,9 @@ class Ride:
         self.dropoff = raw["dropoff_location"]
         self.price = float(raw["price"])
         self.pickup_time = datetime.strptime(raw["pickup_time"], TIME_FMT)
-        self.duration_min = travel_minutes(haversine_km(self.pickup, self.dropoff))
+        # We don't get ride duration in the data, so estimate from distance.
+        ride_km = haversine_km(self.pickup, self.dropoff)
+        self.duration_min = travel_minutes(ride_km)
         self.dropoff_time = self.pickup_time + timedelta(minutes=self.duration_min)
 
     def __repr__(self):
@@ -56,165 +60,182 @@ class Driver:
     def __init__(self, raw):
         self.id = raw["driver_id"]
         self.is_premium = bool(raw["is_premium"])
-        self.schedule = []
+        self.rides = []  # list of Ride objects, kept in pickup order
 
     @property
     def last_ride(self):
-        return self.schedule[-1] if self.schedule else None
+        return self.rides[-1] if self.rides else None
 
     @property
     def total_price(self):
-        return sum(r.price for r in self.schedule)
+        return sum(r.price for r in self.rides)
 
     @property
     def total_wait_minutes(self):
+        """Cumulative idle time between consecutive rides."""
         total = 0.0
-        for i in range(1, len(self.schedule)):
-            prev = self.schedule[i - 1]
-            curr = self.schedule[i]
+        for i in range(1, len(self.rides)):
+            prev = self.rides[i - 1]
+            curr = self.rides[i]
             reposition = travel_minutes(haversine_km(prev.dropoff, curr.pickup))
             earliest = prev.dropoff_time + timedelta(minutes=reposition)
             total += (curr.pickup_time - earliest).total_seconds() / 60.0
         return total
 
 
-def wait_minutes_if_appended(prev_ride, next_ride):
-    """Minutes idle between prev_ride finish and next_ride start.
-    Returns None if infeasible (cannot reach in time)."""
+# ---------------------------------------------------------------
+# Feasibility check
+# ---------------------------------------------------------------
+
+def wait_if_appended(prev_ride, next_ride):
+    """
+    How many minutes would the driver wait between finishing prev_ride
+    and starting next_ride (including travel time between them)?
+    Returns None if it's not possible (would overlap).
+    """
     if prev_ride is None:
+        # No prior commitment, driver is free.
         return 0.0
-    reposition_min = travel_minutes(haversine_km(prev_ride.dropoff, next_ride.pickup))
+    reposition_km = haversine_km(prev_ride.dropoff, next_ride.pickup)
+    reposition_min = travel_minutes(reposition_km)
     earliest_arrival = prev_ride.dropoff_time + timedelta(minutes=reposition_min)
     if earliest_arrival > next_ride.pickup_time:
-        return None
+        return None  # can't make it
     return (next_ride.pickup_time - earliest_arrival).total_seconds() / 60.0
 
 
-def driver_score(wait_minutes, driver, alpha=1.0):
-    """Composite score for choosing which driver gets a ride.
-    Lower is better. Balances wait time (primary) with current
-    load (secondary) to prevent one driver from getting overloaded.
-    alpha=0 -> pure min-wait (original behavior).
-    alpha=0.3 -> moderate load balancing.
-    """
-    if alpha == 0:
-        return wait_minutes
-    load_penalty = len(driver.schedule) * alpha
-    return wait_minutes + load_penalty
-
+# ---------------------------------------------------------------
+# Assignment logic
+# ---------------------------------------------------------------
 
 def assign_rides(rides, drivers):
     """
-    Greedy, premium-priority, load-balanced driver assignment.
+    Greedy assignment loop.
 
-    Rides are processed in ascending pickup_time order. For each ride:
-      1. Search premium drivers for all feasible assignments.
-      2. Score each by composite (wait + load_penalty), pick the best.
-      3. If no premium driver is feasible, fall back to regular drivers.
-      4. If no driver at all is feasible, mark as unassigned.
+    We sort rides by time and hand them out one by one. For each ride:
+      - First check premium drivers. If any can take it, pick the
+        one with the best combined score (wait time + load penalty).
+      - If no premium driver can take it, try regular drivers.
+      - If no one can take it, it stays unassigned.
+
+    The load penalty (alpha) stops the same driver from hoarding
+    rides just because they happened to be closest for the first one.
     """
     rides_sorted = sorted(rides, key=lambda r: r.pickup_time)
-    premium = [d for d in drivers if d.is_premium]
-    regular = [d for d in drivers if not d.is_premium]
+    premium_drivers = [d for d in drivers if d.is_premium]
+    regular_drivers = [d for d in drivers if not d.is_premium]
 
     unassigned = []
+    alpha = 1.0  # how much to penalize drivers who already have many rides
 
     for ride in rides_sorted:
         chosen = None
 
-        for pool in (premium, regular):
-            best, best_score = None, None
+        # Try premium first, then regular.
+        for pool in (premium_drivers, regular_drivers):
+            best_driver = None
+            best_score = None
             for d in pool:
-                w = wait_minutes_if_appended(d.last_ride, ride)
+                w = wait_if_appended(d.last_ride, ride)
                 if w is None:
                     continue
-                score = driver_score(w, d)
-                if best is None or score < best_score:
-                    best, best_score = d, score
-            if best is not None:
-                chosen = best
+                # Lower score = better. Penalize drivers with
+                # lots of rides to keep things fair.
+                score = w + alpha * len(d.rides)
+                if best_score is None or score < best_score:
+                    best_driver = d
+                    best_score = score
+            if best_driver is not None:
+                chosen = best_driver
                 break
 
         if chosen is None:
             unassigned.append(ride)
             continue
 
-        chosen.schedule.append(ride)
+        chosen.rides.append(ride)
 
     return unassigned
 
 
+# ---------------------------------------------------------------
+# Post-hoc validation - double check no overlaps
+# ---------------------------------------------------------------
+
 def validate_schedule(drivers):
-    """Post-hoc validation: verify no driver has overlapping rides."""
+    """Sanity check: make sure no driver has conflicting rides."""
     errors = []
     for d in drivers:
-        if len(d.schedule) < 2:
+        if len(d.rides) < 2:
             continue
-        d.schedule.sort(key=lambda r: r.pickup_time)
-        for i in range(len(d.schedule) - 1):
-            prev = d.schedule[i]
-            curr = d.schedule[i + 1]
+        d.rides.sort(key=lambda r: r.pickup_time)
+        for i in range(len(d.rides) - 1):
+            prev = d.rides[i]
+            curr = d.rides[i + 1]
             reposition = travel_minutes(haversine_km(prev.dropoff, curr.pickup))
-            earliest_arrival = prev.dropoff_time + timedelta(minutes=reposition)
-            if earliest_arrival > curr.pickup_time:
+            earliest = prev.dropoff_time + timedelta(minutes=reposition)
+            if earliest > curr.pickup_time:
+                overlap = (earliest - curr.pickup_time).total_seconds() / 60.0
                 errors.append(
-                    f"Driver {d.id}: Ride {prev.id} (dropoff {prev.dropoff_time.strftime(TIME_FMT)}) "
-                    f"-> Ride {curr.id} (pickup {curr.pickup_time.strftime(TIME_FMT)}) "
-                    f"overlap by {(earliest_arrival - curr.pickup_time).total_seconds() / 60.0:.1f}min"
+                    f"Driver {d.id}: Ride {prev.id} -> Ride {curr.id} "
+                    f"overlaps by {overlap:.1f}min"
                 )
     return errors
 
 
+# ---------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------
+
 def print_output(drivers):
     blocks = []
     for d in drivers:
-        d.schedule.sort(key=lambda r: r.pickup_time)
+        d.rides.sort(key=lambda r: r.pickup_time)
         lines = [
             f"Driver: {d.id} (Premium: {d.is_premium})",
             f"Total Price: {d.total_price:.2f}",
             "Rides:",
         ]
-        for r in d.schedule:
+        for r in d.rides:
             lines.append(f"  {r.id}: {r.pickup_time.strftime(TIME_FMT)}")
         blocks.append("\n".join(lines))
     print(("\n" + "-" * 3 + "\n").join(blocks))
 
 
 def print_stats(drivers):
+    """Show how the assignment is distributed across drivers."""
     premium = [d for d in drivers if d.is_premium]
     regular = [d for d in drivers if not d.is_premium]
 
-    premium_rides = sum(len(d.schedule) for d in premium)
-    regular_rides = sum(len(d.schedule) for d in regular)
-    premium_revenue = sum(d.total_price for d in premium)
-    regular_revenue = sum(d.total_price for d in regular)
-    total_revenue = premium_revenue + regular_revenue
+    prem_rides = sum(len(d.rides) for d in premium)
+    reg_rides = sum(len(d.rides) for d in regular)
+    prem_rev = sum(d.total_price for d in premium)
+    reg_rev = sum(d.total_price for d in regular)
+    total_rev = prem_rev + reg_rev
 
     print("\n" + "=" * 50)
     print("UTILIZATION STATISTICS")
     print("=" * 50)
-    print(f"Premium drivers: {len(premium)} active, "
-          f"{sum(1 for d in premium if d.schedule)} with rides")
-    print(f"Regular drivers: {len(regular)} active, "
-          f"{sum(1 for d in regular if d.schedule)} with rides")
-    print(f"Total rides:      {premium_rides + regular_rides}")
-    print(f"  Premium:        {premium_rides} ({premium_rides/(premium_rides+regular_rides)*100:.0f}%)")
-    print(f"  Regular:        {regular_rides} ({regular_rides/(premium_rides+regular_rides)*100:.0f}%)")
-    print(f"Total revenue:    ${total_revenue:.2f}")
-    print(f"  Premium:        ${premium_revenue:.2f} ({premium_revenue/total_revenue*100:.0f}%)")
-    print(f"  Regular:        ${regular_revenue:.2f} ({regular_revenue/total_revenue*100:.0f}%)")
+    print(f"Premium drivers: {len(premium)} total, {sum(1 for d in premium if d.rides)} with rides")
+    print(f"Regular drivers: {len(regular)} total, {sum(1 for d in regular if d.rides)} with rides")
+    print(f"Total rides:      {prem_rides + reg_rides}")
+    print(f"  Premium:        {prem_rides} ({prem_rides/(prem_rides+reg_rides)*100:.0f}%)")
+    print(f"  Regular:        {reg_rides} ({reg_rides/(prem_rides+reg_rides)*100:.0f}%)")
+    print(f"Total revenue:    ${total_rev:.2f}")
+    print(f"  Premium:        ${prem_rev:.2f} ({prem_rev/total_rev*100:.0f}%)")
+    print(f"  Regular:        ${reg_rev:.2f} ({reg_rev/total_rev*100:.0f}%)")
 
-    print(f"\nLoad distribution (premium drivers):")
-    for d in sorted(premium, key=lambda x: -len(x.schedule)):
-        avg_wait = d.total_wait_minutes / max(len(d.schedule) - 1, 1)
-        print(f"  Driver {d.id:>2}: {len(d.schedule):>2} rides, "
+    print(f"\nBreakdown (premium drivers, by ride count):")
+    for d in sorted(premium, key=lambda x: -len(x.rides)):
+        avg_wait = d.total_wait_minutes / max(len(d.rides) - 1, 1)
+        print(f"  Driver {d.id:>2}: {len(d.rides):>2} rides, "
               f"${d.total_price:>6.2f}, avg_wait {avg_wait:.1f}min")
 
-    if regular_rides > 0:
-        print(f"\nLoad distribution (regular drivers):")
-        for d in sorted(regular, key=lambda x: -len(x.schedule)):
-            if d.schedule:
-                print(f"  Driver {d.id:>2}: {len(d.schedule):>2} rides, ${d.total_price:>6.2f}")
+    if reg_rides > 0:
+        print(f"\nBreakdown (regular drivers, by ride count):")
+        for d in sorted(regular, key=lambda x: -len(x.rides)):
+            if d.rides:
+                print(f"  Driver {d.id:>2}: {len(d.rides):>2} rides, ${d.total_price:>6.2f}")
 
 
 def main():
@@ -225,13 +246,14 @@ def main():
 
     unassigned = assign_rides(rides, drivers)
 
+    # Check for schedule conflicts before printing.
     errors = validate_schedule(drivers)
     if errors:
-        print("SCHEDULE VALIDATION ERRORS:")
+        print("SCHEDULE ERRORS:")
         for e in errors:
             print(f"  {e}")
     else:
-        print("Schedule validation: ALL CLEAR (no overlaps).\n")
+        print("Schedule check passed - no overlaps.\n")
 
     print_output(drivers)
 
